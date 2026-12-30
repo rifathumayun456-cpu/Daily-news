@@ -17,6 +17,7 @@ BD_TZ = timezone(timedelta(hours=6))
 
 # Gemini কোনো কারণে ব্যর্থ হলে ব্যবহারের জন্য বিকল্প Google News RSS ফিড
 BD_RSS = "https://news.google.com/rss/search?q=Bangladesh+when:1d&hl=bn&gl=BD&ceid=BD:bn"
+WORLD_RSS = "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-US&gl=US&ceid=US:en"
 # ভারতের আঞ্চলিক বাংলা পত্রিকা ও সোশ্যাল মিডিয়া (Facebook/YouTube/Instagram) ব্লক করার তালিকা
 BLOCKED_INDIAN_SOURCES = [
     "anandabazar", "abp ananda", "ei samay", "news18", "zee 24 ghanta",
