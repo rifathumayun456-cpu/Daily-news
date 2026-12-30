@@ -8,17 +8,17 @@ from datetime import datetime, timezone, timedelta
 # টেলিগ্রাম বট টোকেন এবং চ্যাট আইডি (GitHub Secrets বা এনভায়রনমেন্ট ভ্যারিয়েবল থেকে নেওয়া হবে)
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
+# ঐচ্ছিক: AI ফিল্টার ও সারসংক্ষেপের জন্য (যেকোনো একটি দিলেই হবে)
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+PERPLEXITY_API_KEY = os.environ.get("PERPLEXITY_API_KEY")
 
-# Google News RSS ফিড URL (বিগত ২৪ ঘণ্টার খবর পাওয়ার জন্য)
-BD_NEWS_RSS = "https://news.google.com/rss?hl=bn&gl=BD&ceid=BD:bn"
-WORLD_NEWS_RSS = "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-US&gl=US&ceid=US:en"
+# খাঁটি বাংলাদেশি জাতীয় খবরের জন্য নির্দিষ্ট মিডিয়ার Google News কুয়েরি
+BD_NEWS_RSS = "https://news.google.com/rss/search?q=site:prothomalo.com+OR+site:bdnews24.com+OR+site:banglanews24.com+OR+site:jugantor.com+OR+site:samakal.com&hl=bn&gl=BD&ceid=BD:bn"
+# বিশ্বমানের আন্তর্জাতিক মিডিয়ার RSS
+WORLD_NEWS_RSS = "https://news.google.com/rss/search?q=site:reuters.com+OR+site:bbc.com+OR+site:aljazeera.com+OR+site:apnews.com+OR+site:nytimes.com&hl=en-US&gl=US&ceid=US:en"
 
-def fetch_top_news(rss_url, limit=5):
-    """নির্দিষ্ট RSS ফিড থেকে শীর্ষ খবরগুলো (শিরোনাম ও লিংক) সংগ্রহ করে।"""
-    try:
-        req = urllib.request.Request(
-            rss_url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; DailyNewsAgent/1.0)"}
+def fetch_top_news(rss_url, limit=15):
+    """নির্দিষ্ট RSS ফিড থেকে খবর সংগ্রহ করে।"""
         )
         with urllib.request.urlopen(req, timeout=15) as response:
             xml_data = response.read()
@@ -41,13 +41,23 @@ def build_message():
     bd_tz = timezone(timedelta(hours=6))
     today_str = datetime.now(bd_tz).strftime("%d %B, %Y")
 
-    world_news = fetch_top_news(WORLD_NEWS_RSS, limit=5)
-    bd_news = fetch_top_news(BD_NEWS_RSS, limit=5)
+    # বেশি করে খবর এনে AI বা ফিল্টার দিয়ে সেরা ৫টি বাছাই করা হবে
+    world_news_raw = fetch_top_news(WORLD_NEWS_RSS, limit=15)
+    bd_news_raw = fetch_top_news(BD_NEWS_RSS, limit=15)
+
+    # যদি Perplexity বা Gemini API Key দেওয়া থাকে, তবে AI দিয়ে খবর বাছাই ও বাংলা সারসংক্ষেপ করা হবে
+    ai_message = curate_with_ai(today_str, world_news_raw, bd_news_raw)
+    if ai_message:
+        return ai_message
+
+    # AI Key না থাকলে সরাসরি ফিল্টার করা শীর্ষ ৫টি খবর দেখাবে
+    world_news = world_news_raw[:5]
+    bd_news = bd_news_raw[:5]
 
     lines = [
         f"🌅 <b>দৈনিক সংবাদ সংকলন ({today_str})</b>",
         "<i>বিগত ২৪ ঘণ্টার শীর্ষ খবর</i>\n",
-        "🌍 <b>শীর্ষ ৫টি আন্তর্জাতিক খবর:</b>"
+        "🌍 <b>শীর্ষ ৫টি আন্তর্জাতিক খবর (Global Media):</b>"
     ]
 
     if world_news:
@@ -66,6 +76,65 @@ def build_message():
 
     lines.append("\n🤖 <i>Powered by Nexus Daily News Agent</i>")
     return "\n".join(lines)
+
+def curate_with_ai(today_str, world_news, bd_news):
+    """Perplexity বা Gemini API ব্যবহার করে ডুপ্লিকেট বাদ দিয়ে সেরা ৫+৫ খবর ও বাংলায় সাজায়।"""
+    import json
+    prompt = f"""আজকের তারিখ: {today_str}।
+নিচের তালিকা থেকে:
+১. "শীর্ষ ৫টি আন্তর্জাতিক খবর" অংশে শুধুমাত্র বিশ্বমানের আন্তর্জাতিক মিডিয়ার ৫টি গুরুত্বপূর্ণ ও ভিন্ন ভিন্ন খবর (বাংলা অনুবাদসহ) দাও।
+২. "শীর্ষ ৫টি দেশীয় (বাংলাদেশ) খবর" অংশে শুধুমাত্র বাংলাদেশের নিজস্ব জাতীয় ৫টি গুরুত্বপূর্ণ খবর দাও (কোনো ভারতের আঞ্চলিক খবর বা আন্তর্জাতিক খবরের পুনরাবৃত্তি যেন না থাকে)।
+প্রতিটি খবরের সাথে মূল লিংক HTML <a> ট্যাগে দাও।
+
+আন্তর্জাতিক খবরের তালিকা:
+{world_news}
+
+বাংলাদেশি খবরের তালিকা:
+{bd_news}
+
+শুধু টেলিগ্রাম HTML ফরম্যাটে (<b>, <i>, <a>) চূড়ান্ত মেসেজটি দাও।"""
+
+    if PERPLEXITY_API_KEY:
+        try:
+            url = "https://api.perplexity.ai/chat/completions"
+            payload = {
+                "model": "sonar",
+                "messages": [{"role": "user", "content": prompt}]
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {PERPLEXITY_API_KEY}",
+                    "Content-Type": "application/json"
+                },
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return data["choices"][0]["message"]["content"]
+        except Exception as e:
+            print("Perplexity API error:", e)
+
+    if GEMINI_API_KEY:
+        try:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}]
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                return data["candidates"][0]["content"]["parts"][0]["text"]
+        except Exception as e:
+            print("Gemini API error:", e)
+
+    return None
 
 def send_telegram_message(text):
     """Telegram Bot API ব্যবহার করে মেসেজ পাঠায়।"""
