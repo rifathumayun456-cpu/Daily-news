@@ -1,4 +1,3 @@
-
 import os
 import json
 import html
@@ -6,17 +5,17 @@ import urllib.request
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
- 
+
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
 PERPLEXITY_API_KEY = os.environ.get("PERPLEXITY_API_KEY")
- 
+
 BD_TZ = timezone(timedelta(hours=6))
- 
+
 # Perplexity ব্যর্থ হলে ব্যবহারের জন্য বিকল্প ফিড
 BD_RSS = "https://news.google.com/rss?hl=bn&gl=BD&ceid=BD:bn"
 WORLD_RSS = "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-US&gl=US&ceid=US:en"
- 
+
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -35,8 +34,8 @@ SCHEMA = {
     },
     "required": ["news"],
 }
- 
- 
+
+
 def ask_perplexity(topic):
     """Perplexity Agent API দিয়ে গত ২৪ ঘণ্টার শীর্ষ খবর আনে।"""
     now = datetime.now(BD_TZ).strftime("%d %B %Y, %H:%M")
@@ -64,7 +63,7 @@ def ask_perplexity(topic):
     )
     with urllib.request.urlopen(req, timeout=120) as resp:
         data = json.loads(resp.read().decode("utf-8"))
- 
+
     text, real_urls = "", set()
     for block in data.get("output", []):
         if block.get("type") == "search_results":
@@ -73,7 +72,7 @@ def ask_perplexity(topic):
             for part in block.get("content", []):
                 if part.get("type") == "output_text":
                     text += part.get("text", "")
- 
+
     news = json.loads(text)["news"][:10]
     if not news:
         raise ValueError("Perplexity কোনো খবর দেয়নি")
@@ -82,8 +81,8 @@ def ask_perplexity(topic):
         if item["url"] not in real_urls:
             item["url"] = ""
     return news
- 
- 
+
+
 def fetch_rss(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=15) as resp:
@@ -92,8 +91,8 @@ def fetch_rss(url):
         {"title": i.findtext("title", "").strip(), "summary": "", "url": i.findtext("link", "").strip()}
         for i in root.findall("./channel/item")[:10]
     ]
- 
- 
+
+
 def section(heading, topic, rss_url):
     lines = ["", f"<b>{heading}</b>"]
     try:
@@ -108,7 +107,7 @@ def section(heading, topic, rss_url):
         except Exception as rss_error:
             print("RSS error:", rss_error)
             return lines + ["খবর লোড করা যায়নি।"]
- 
+
     for n, item in enumerate(news, 1):
         title = html.escape(item["title"])
         if item["url"].startswith("http"):
@@ -117,16 +116,16 @@ def section(heading, topic, rss_url):
         if item["summary"]:
             lines.append(html.escape(item["summary"]))
     return lines
- 
- 
+
+
 def build_message():
     today = datetime.now(BD_TZ).strftime("%d %B, %Y")
     lines = [f"📰 <b>সংবাদ সংকলন ({today})</b>"]
     lines += section("🇧🇩 দেশীয় শীর্ষ খবর", "বাংলাদেশের প্রধান জাতীয় খবর", BD_RSS)
     lines += section("🌍 আন্তর্জাতিক শীর্ষ খবর", "বিশ্বের প্রধান আন্তর্জাতিক খবর", WORLD_RSS)
     return "\n".join(lines)
- 
- 
+
+
 def split_message(text, limit=3800):
     """টেলিগ্রামের দৈর্ঘ্যসীমার জন্য লাইন ধরে ভাগ করে।"""
     parts, current = [], ""
@@ -137,8 +136,8 @@ def split_message(text, limit=3800):
         else:
             current = f"{current}\n{line}" if current else line
     return parts + [current]
- 
- 
+
+
 def send_telegram_message(text):
     if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
         raise ValueError("TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID সেট করা হয়নি!")
@@ -152,9 +151,8 @@ def send_telegram_message(text):
         }).encode("utf-8")
         with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=15) as resp:
             resp.read()
- 
- 
+
+
 if __name__ == "__main__":
     send_telegram_message(build_message())
     print("✅ নিউজ পাঠানো হয়েছে")
- 
