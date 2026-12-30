@@ -4,6 +4,7 @@ import html
 import re
 import urllib.request
 import urllib.parse
+import urllib.error
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
 
@@ -27,7 +28,7 @@ BLOCKED_INDIAN_SOURCES = [
 
 
 def ask_gemini(topic):
-    """Gemini 2.5 Flash ও Google Search Grounding দিয়ে গত ২৪ ঘণ্টার শীর্ষ খবর আনে।"""
+    """Gemini ও Google Search Grounding দিয়ে গত ২৪ ঘণ্টার শীর্ষ খবর আনে।"""
     now = datetime.now(BD_TZ).strftime("%d %B %Y, %H:%M")
     prompt = (
         f"এখন বাংলাদেশ সময় {now}। Google Search ব্যবহার করে গত ২৪ ঘণ্টার {topic} খুঁজে বের করো। "
@@ -38,44 +39,56 @@ def ask_gemini(topic):
         '{"news": [{"title": "...", "summary": "...", "url": "https://..."}]}'
     )
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-    )
+    # প্রথমে 2.5-flash চেষ্টা করবে, না হলে 2.0-flash
+    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    last_error = None
 
-    # Search Grounding এর সাথে responseSchema না রেখে সরাসরি JSON চাওয়া হচ্ছে (যাতে 400 এরর না আসে)
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "tools": [{"google_search": {}}],
-        "generationConfig": {
-            "temperature": 0.2,
-        },
-    }
+    for model in models:
+        url = (
+            f"https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:generateContent?key={GEMINI_API_KEY}"
+        )
+        payload = {
+            "contents": [{"parts": [{"text": prompt}]}],
+            "tools": [{"google_search": {}}],
+            "generationConfig": {
+                "temperature": 0.2,
+            },
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as he:
+            err_body = he.read().decode("utf-8", errors="ignore")
+            last_error = f"HTTP {he.code} ({model}): {err_body[:150]}"
+            continue
+        except Exception as e:
+            last_error = f"{model}: {e}"
+            continue
 
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
+        candidate = data.get("candidates", [{}])[0]
+        parts = candidate.get("content", {}).get("parts", [])
+        text = "".join(part.get("text", "") for part in parts).strip()
 
-    with urllib.request.urlopen(req, timeout=120) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+        json_match = re.search(r'\{[\s\S]*\}', text)
+        if not json_match:
+            last_error = f"JSON পাওয়া যায়নি ({model}): {text[:100]}"
+            continue
 
-    candidate = data.get("candidates", [{}])[0]
-    parts = candidate.get("content", {}).get("parts", [])
-    text = "".join(part.get("text", "") for part in parts).strip()
+        news = json.loads(json_match.group(0)).get("news", [])[:7]
+        if not news:
+            last_error = f"খালি উত্তর ({model})"
+            continue
 
-    # টেক্সট থেকে JSON অংশটি বের করে নেওয়া
-    json_match = re.search(r'\{[\s\S]*\}', text)
-    if not json_match:
-        raise ValueError("Gemini থেকে সঠিক JSON পাওয়া যায়নি")
+        return news
 
-    news = json.loads(json_match.group(0)).get("news", [])[:7]
-    if not news:
-        raise ValueError("Gemini কোনো খবর দেয়নি")
-
-    return news
+    raise ValueError(last_error or "Gemini থেকে উত্তর পাওয়া যায়নি")
 
 
 def fetch_rss(url, filter_indian=False):
@@ -102,11 +115,12 @@ def section(heading, topic, rss_url, filter_indian=False):
     lines = ["", f"<b>{heading}</b>"]
     try:
         if not GEMINI_API_KEY:
-            raise ValueError("GEMINI_API_KEY সেট করা নেই")
+            raise ValueError("GEMINI_API_KEY সেট করা নেই (GitHub Secret চেক করুন)")
         news = ask_gemini(topic)
     except Exception as e:
+        err_msg = str(e)[:120]
         print("Gemini error:", e)
-        lines.append("<i>(বিকল্প হিসেবে Google News থেকে আনা হয়েছে)</i>")
+        lines.append(f"<i>(Gemini এরর: {html.escape(err_msg)} — তাই Google News দেখানো হচ্ছে)</i>")
         try:
             news = fetch_rss(rss_url, filter_indian=filter_indian)
         except Exception as rss_error:
