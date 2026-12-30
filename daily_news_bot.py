@@ -1,4 +1,5 @@
 import os
+import json
 import html
 import urllib.request
 import urllib.parse
@@ -8,17 +9,31 @@ from datetime import datetime, timezone, timedelta
 # টেলিগ্রাম বট টোকেন এবং চ্যাট আইডি (GitHub Secrets বা এনভায়রনমেন্ট ভ্যারিয়েবল থেকে নেওয়া হবে)
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
+
 # ঐচ্ছিক: AI ফিল্টার ও সারসংক্ষেপের জন্য (যেকোনো একটি দিলেই হবে)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 PERPLEXITY_API_KEY = os.environ.get("PERPLEXITY_API_KEY")
 
 # খাঁটি বাংলাদেশি জাতীয় খবরের জন্য নির্দিষ্ট মিডিয়ার Google News কুয়েরি
-BD_NEWS_RSS = "https://news.google.com/rss/search?q=site:prothomalo.com+OR+site:bdnews24.com+OR+site:banglanews24.com+OR+site:jugantor.com+OR+site:samakal.com&hl=bn&gl=BD&ceid=BD:bn"
+BD_NEWS_RSS = (
+    "https://news.google.com/rss/search?"
+    "q=site:prothomalo.com+OR+site:bdnews24.com+OR+site:banglanews24.com+OR+site:jugantor.com+OR+site:samakal.com"
+    "&hl=bn&gl=BD&ceid=BD:bn"
+)
+
 # বিশ্বমানের আন্তর্জাতিক মিডিয়ার RSS
-WORLD_NEWS_RSS = "https://news.google.com/rss/search?q=site:reuters.com+OR+site:bbc.com+OR+site:aljazeera.com+OR+site:apnews.com+OR+site:nytimes.com&hl=en-US&gl=US&ceid=US:en"
+WORLD_NEWS_RSS = (
+    "https://news.google.com/rss/search?"
+    "q=site:reuters.com+OR+site:bbc.com+OR+site:aljazeera.com+OR+site:apnews.com+OR+site:nytimes.com"
+    "&hl=en-US&gl=US&ceid=US:en"
+)
 
 def fetch_top_news(rss_url, limit=15):
     """নির্দিষ্ট RSS ফিড থেকে খবর সংগ্রহ করে।"""
+    try:
+        req = urllib.request.Request(
+            rss_url,
+            headers={"User-Agent": "Mozilla/5.0"}
         )
         with urllib.request.urlopen(req, timeout=15) as response:
             xml_data = response.read()
@@ -28,7 +43,6 @@ def fetch_top_news(rss_url, limit=15):
         for item in root.findall("./channel/item")[:limit]:
             title = item.findtext("title", "No Title").strip()
             link = item.findtext("link", "").strip()
-            # HTML এস্কেপিং যাতে টেলিগ্রাম মেসেজ পার্সিং এরর না হয়
             safe_title = html.escape(title)
             items.append((safe_title, link))
         return items
@@ -36,50 +50,11 @@ def fetch_top_news(rss_url, limit=15):
         print(f"Error fetching news from {rss_url}: {e}")
         return []
 
-def build_message():
-    """বাংলাদেশ সময় অনুযায়ী শীর্ষ ৫টি আন্তর্জাতিক ও ৫টি দেশীয় খবরের মেসেজ তৈরি করে।"""
-    bd_tz = timezone(timedelta(hours=6))
-    today_str = datetime.now(bd_tz).strftime("%d %B, %Y")
-
-    # বেশি করে খবর এনে AI বা ফিল্টার দিয়ে সেরা ৫টি বাছাই করা হবে
-    world_news_raw = fetch_top_news(WORLD_NEWS_RSS, limit=15)
-    bd_news_raw = fetch_top_news(BD_NEWS_RSS, limit=15)
-
-    # যদি Perplexity বা Gemini API Key দেওয়া থাকে, তবে AI দিয়ে খবর বাছাই ও বাংলা সারসংক্ষেপ করা হবে
-    ai_message = curate_with_ai(today_str, world_news_raw, bd_news_raw)
-    if ai_message:
-        return ai_message
-
-    # AI Key না থাকলে সরাসরি ফিল্টার করা শীর্ষ ৫টি খবর দেখাবে
-    world_news = world_news_raw[:5]
-    bd_news = bd_news_raw[:5]
-
-    lines = [
-        f"🌅 <b>দৈনিক সংবাদ সংকলন ({today_str})</b>",
-        "<i>বিগত ২৪ ঘণ্টার শীর্ষ খবর</i>\n",
-        "🌍 <b>শীর্ষ ৫টি আন্তর্জাতিক খবর (Global Media):</b>"
-    ]
-
-    if world_news:
-        for i, (title, link) in enumerate(world_news, 1):
-            lines.append(f"{i}. <a href='{link}'>{title}</a>")
-    else:
-        lines.append("আন্তর্জাতিক খবর লোড করতে সমস্যা হয়েছে।")
-
-    lines.append("\n🇧🇩 <b>শীর্ষ ৫টি দেশীয় (বাংলাদেশ) খবর:</b>")
-
-    if bd_news:
-        for i, (title, link) in enumerate(bd_news, 1):
-            lines.append(f"{i}. <a href='{link}'>{title}</a>")
-    else:
-        lines.append("দেশীয় খবর লোড করতে সমস্যা হয়েছে।")
-
-    lines.append("\n🤖 <i>Powered by Nexus Daily News Agent</i>")
-    return "\n".join(lines)
-
 def curate_with_ai(today_str, world_news, bd_news):
     """Perplexity বা Gemini API ব্যবহার করে ডুপ্লিকেট বাদ দিয়ে সেরা ৫+৫ খবর ও বাংলায় সাজায়।"""
-    import json
+    if not PERPLEXITY_API_KEY and not GEMINI_API_KEY:
+        return None
+
     prompt = f"""আজকের তারিখ: {today_str}।
 নিচের তালিকা থেকে:
 ১. "শীর্ষ ৫টি আন্তর্জাতিক খবর" অংশে শুধুমাত্র বিশ্বমানের আন্তর্জাতিক মিডিয়ার ৫টি গুরুত্বপূর্ণ ও ভিন্ন ভিন্ন খবর (বাংলা অনুবাদসহ) দাও।
@@ -135,6 +110,46 @@ def curate_with_ai(today_str, world_news, bd_news):
             print("Gemini API error:", e)
 
     return None
+
+def build_message():
+    """বাংলাদেশ সময় অনুযায়ী শীর্ষ ৫টি আন্তর্জাতিক ও ৫টি দেশীয় খবরের মেসেজ তৈরি করে।"""
+    bd_tz = timezone(timedelta(hours=6))
+    today_str = datetime.now(bd_tz).strftime("%d %B, %Y")
+
+    world_news_raw = fetch_top_news(WORLD_NEWS_RSS, limit=15)
+    bd_news_raw = fetch_top_news(BD_NEWS_RSS, limit=15)
+
+    # AI Key থাকলে AI দিয়ে কিউরেশন
+    ai_message = curate_with_ai(today_str, world_news_raw, bd_news_raw)
+    if ai_message:
+        return ai_message
+
+    # AI Key না থাকলে সরাসরি ফিল্টার করা শীর্ষ ৫টি খবর দেখাবে
+    world_news = world_news_raw[:5]
+    bd_news = bd_news_raw[:5]
+
+    lines = [
+        f"🌅 <b>দৈনিক সংবাদ সংকলন ({today_str})</b>",
+        "<i>বিগত ২৪ ঘণ্টার শীর্ষ খবর</i>\n",
+        "🌍 <b>শীর্ষ ৫টি আন্তর্জাতিক খবর (Global Media):</b>"
+    ]
+
+    if world_news:
+        for i, (title, link) in enumerate(world_news, 1):
+            lines.append(f"{i}. <a href='{link}'>{title}</a>")
+    else:
+        lines.append("আন্তর্জাতিক খবর লোড করতে সমস্যা হয়েছে।")
+
+    lines.append("\n🇧🇩 <b>শীর্ষ ৫টি দেশীয় (বাংলাদেশ) খবর:</b>")
+
+    if bd_news:
+        for i, (title, link) in enumerate(bd_news, 1):
+            lines.append(f"{i}. <a href='{link}'>{title}</a>")
+    else:
+        lines.append("দেশীয় খবর লোড করতে সমস্যা হয়েছে।")
+
+    lines.append("\n🤖 <i>Powered by Nexus Daily News Agent</i>")
+    return "\n".join(lines)
 
 def send_telegram_message(text):
     """Telegram Bot API ব্যবহার করে মেসেজ পাঠায়।"""
