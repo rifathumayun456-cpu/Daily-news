@@ -17,11 +17,11 @@ BD_TZ = timezone(timedelta(hours=6))
 
 # Gemini কোনো কারণে ব্যর্থ হলে ব্যবহারের জন্য বিকল্প Google News RSS ফিড
 BD_RSS = "https://news.google.com/rss/search?q=Bangladesh+when:1d&hl=bn&gl=BD&ceid=BD:bn"
-WORLD_RSS = "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-US&gl=US&ceid=US:en"
-
-# ভারতের আঞ্চলিক বাংলা পত্রিকাগুলো ব্লক করার তালিকা
+# ভারতের আঞ্চলিক বাংলা পত্রিকা ও সোশ্যাল মিডিয়া (Facebook/YouTube/Instagram) ব্লক করার তালিকা
 BLOCKED_INDIAN_SOURCES = [
     "anandabazar", "abp ananda", "ei samay", "news18", "zee 24 ghanta",
+    "zee24ghanta", "thewall", "the wall", "facebook", "instagram", "youtube",
+    "tiktok", "#shorts", "shorts", "viral video", "viralvideo", "indiavsbangladesh",
     "sangbad pratidin", "bartaman", "kolkata", "west bengal", "hindustan times bangla",
     "tv9 bangla", "bangla hunt", "aaj tak bangla", "indian express", "the hindu"
 ]
@@ -39,8 +39,8 @@ def ask_gemini(topic):
         '{"news": [{"title": "...", "summary": "...", "url": "https://..."}]}'
     )
 
-    # প্রথমে 2.5-flash চেষ্টা করবে, না হলে 2.0-flash
-    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    # বর্তমানে সক্রিয় মডেলগুলো ব্যবহার করা হচ্ছে (gemini-2.0-flash বন্ধ হয়ে গেছে)
+    models = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
     last_error = None
 
     for model in models:
@@ -92,19 +92,29 @@ def ask_gemini(topic):
 
 
 def fetch_rss(url, filter_indian=False):
-    """বিকল্প হিসেবে Google News RSS থেকে খবর আনে এবং ভারতের পত্রিকা ফিল্টার করে।"""
+    """বিকল্প হিসেবে Google News RSS থেকে খবর আনে এবং ভারতের পত্রিকা, সোশ্যাল মিডিয়া ও ডুপ্লিকেট বাদ দেয়।"""
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=15) as resp:
         root = ET.fromstring(resp.read())
 
     items = []
+    seen_titles = set()
     for i in root.findall("./channel/item"):
         title = i.findtext("title", "").strip()
         link = i.findtext("link", "").strip()
+        title_lower = title.lower()
+        link_lower = link.lower()
+
+        # ডুপ্লিকেট খবর বাদ দিন
+        if title_lower in seen_titles:
+            continue
+
+        # জাতীয় খবরের ক্ষেত্রে ভারতীয় মিডিয়া, ফেসবুক, ইউটিউব, ইনস্টাগ্রাম সম্পূর্ণ ব্লক
         if filter_indian:
-            title_lower = title.lower()
-            if any(bad in title_lower for bad in BLOCKED_INDIAN_SOURCES):
+            if any(bad in title_lower or bad in link_lower for bad in BLOCKED_INDIAN_SOURCES):
                 continue
+
+        seen_titles.add(title_lower)
         items.append({"title": title, "summary": "", "url": link})
         if len(items) >= 7:
             break
