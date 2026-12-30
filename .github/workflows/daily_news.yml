@@ -21,12 +21,6 @@ jobs:
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
         run: python daily_news_bot.py
-        ... existing code ...
-​- name: Run Daily News Bot
-env:
-TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-PERPLEXITY_API_KEY: ${{ secrets.PERPLEXITY_API_KEY }}
-run: python daily_news_bot.py
