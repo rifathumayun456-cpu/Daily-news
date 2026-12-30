@@ -1,3 +1,4 @@
+
 import os
 import json
 import html
@@ -5,172 +6,155 @@ import urllib.request
 import urllib.parse
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone, timedelta
-
-# টেলিগ্রাম বট টোকেন এবং চ্যাট আইডি (GitHub Secrets বা এনভায়রনমেন্ট ভ্যারিয়েবল থেকে নেওয়া হবে)
+ 
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN")
 TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID")
-
-# ঐচ্ছিক: AI ফিল্টার ও সারসংক্ষেপের জন্য (যেকোনো একটি দিলেই হবে)
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 PERPLEXITY_API_KEY = os.environ.get("PERPLEXITY_API_KEY")
-
-# খাঁটি বাংলাদেশি জাতীয় খবরের জন্য নির্দিষ্ট মিডিয়ার Google News কুয়েরি
-BD_NEWS_RSS = (
-    "https://news.google.com/rss/search?"
-    "q=site:prothomalo.com+OR+site:bdnews24.com+OR+site:banglanews24.com+OR+site:jugantor.com+OR+site:samakal.com"
-    "&hl=bn&gl=BD&ceid=BD:bn"
-)
-
-# বিশ্বমানের আন্তর্জাতিক মিডিয়ার RSS
-WORLD_NEWS_RSS = (
-    "https://news.google.com/rss/search?"
-    "q=site:reuters.com+OR+site:bbc.com+OR+site:aljazeera.com+OR+site:apnews.com+OR+site:nytimes.com"
-    "&hl=en-US&gl=US&ceid=US:en"
-)
-
-def fetch_top_news(rss_url, limit=15):
-    """নির্দিষ্ট RSS ফিড থেকে খবর সংগ্রহ করে।"""
-    try:
-        req = urllib.request.Request(
-            rss_url,
-            headers={"User-Agent": "Mozilla/5.0"}
-        )
-        with urllib.request.urlopen(req, timeout=15) as response:
-            xml_data = response.read()
-
-        root = ET.fromstring(xml_data)
-        items = []
-        for item in root.findall("./channel/item")[:limit]:
-            title = item.findtext("title", "No Title").strip()
-            link = item.findtext("link", "").strip()
-            safe_title = html.escape(title)
-            items.append((safe_title, link))
-        return items
-    except Exception as e:
-        print(f"Error fetching news from {rss_url}: {e}")
-        return []
-
-def curate_with_ai(today_str, world_news, bd_news):
-    """Perplexity বা Gemini API ব্যবহার করে ডুপ্লিকেট বাদ দিয়ে সেরা ৫+৫ খবর ও বাংলায় সাজায়।"""
-    if not PERPLEXITY_API_KEY and not GEMINI_API_KEY:
-        return None
-
-    prompt = f"""আজকের তারিখ: {today_str}।
-নিচের তালিকা থেকে:
-১. "শীর্ষ ৫টি আন্তর্জাতিক খবর" অংশে শুধুমাত্র বিশ্বমানের আন্তর্জাতিক মিডিয়ার ৫টি গুরুত্বপূর্ণ ও ভিন্ন ভিন্ন খবর (বাংলা অনুবাদসহ) দাও।
-২. "শীর্ষ ৫টি দেশীয় (বাংলাদেশ) খবর" অংশে শুধুমাত্র বাংলাদেশের নিজস্ব জাতীয় ৫টি গুরুত্বপূর্ণ খবর দাও (কোনো ভারতের আঞ্চলিক খবর বা আন্তর্জাতিক খবরের পুনরাবৃত্তি যেন না থাকে)।
-প্রতিটি খবরের সাথে মূল লিংক HTML <a> ট্যাগে দাও।
-
-আন্তর্জাতিক খবরের তালিকা:
-{world_news}
-
-বাংলাদেশি খবরের তালিকা:
-{bd_news}
-
-শুধু টেলিগ্রাম HTML ফরম্যাটে (<b>, <i>, <a>) চূড়ান্ত মেসেজটি দাও।"""
-
-    if PERPLEXITY_API_KEY:
-        try:
-            url = "https://api.perplexity.ai/chat/completions"
-            payload = {
-                "model": "sonar",
-                "messages": [{"role": "user", "content": prompt}]
-            }
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={
-                    "Authorization": f"Bearer {PERPLEXITY_API_KEY}",
-                    "Content-Type": "application/json"
+ 
+BD_TZ = timezone(timedelta(hours=6))
+ 
+# Perplexity ব্যর্থ হলে ব্যবহারের জন্য বিকল্প ফিড
+BD_RSS = "https://news.google.com/rss?hl=bn&gl=BD&ceid=BD:bn"
+WORLD_RSS = "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-US&gl=US&ceid=US:en"
+ 
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "news": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "url": {"type": "string"},
                 },
-                method="POST"
-            )
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return data["choices"][0]["message"]["content"]
-        except Exception as e:
-            print("Perplexity API error:", e)
-
-    if GEMINI_API_KEY:
-        try:
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}]
-            }
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST"
-            )
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                return data["candidates"][0]["content"]["parts"][0]["text"]
-        except Exception as e:
-            print("Gemini API error:", e)
-
-    return None
-
-def build_message():
-    """বাংলাদেশ সময় অনুযায়ী শীর্ষ ৫টি আন্তর্জাতিক ও ৫টি দেশীয় খবরের মেসেজ তৈরি করে।"""
-    bd_tz = timezone(timedelta(hours=6))
-    today_str = datetime.now(bd_tz).strftime("%d %B, %Y")
-
-    world_news_raw = fetch_top_news(WORLD_NEWS_RSS, limit=15)
-    bd_news_raw = fetch_top_news(BD_NEWS_RSS, limit=15)
-
-    # AI Key থাকলে AI দিয়ে কিউরেশন
-    ai_message = curate_with_ai(today_str, world_news_raw, bd_news_raw)
-    if ai_message:
-        return ai_message
-
-    # AI Key না থাকলে সরাসরি ফিল্টার করা শীর্ষ ৫টি খবর দেখাবে
-    world_news = world_news_raw[:5]
-    bd_news = bd_news_raw[:5]
-
-    lines = [
-        f"🌅 <b>দৈনিক সংবাদ সংকলন ({today_str})</b>",
-        "<i>বিগত ২৪ ঘণ্টার শীর্ষ খবর</i>\n",
-        "🌍 <b>শীর্ষ ৫টি আন্তর্জাতিক খবর (Global Media):</b>"
-    ]
-
-    if world_news:
-        for i, (title, link) in enumerate(world_news, 1):
-            lines.append(f"{i}. <a href='{link}'>{title}</a>")
-    else:
-        lines.append("আন্তর্জাতিক খবর লোড করতে সমস্যা হয়েছে।")
-
-    lines.append("\n🇧🇩 <b>শীর্ষ ৫টি দেশীয় (বাংলাদেশ) খবর:</b>")
-
-    if bd_news:
-        for i, (title, link) in enumerate(bd_news, 1):
-            lines.append(f"{i}. <a href='{link}'>{title}</a>")
-    else:
-        lines.append("দেশীয় খবর লোড করতে সমস্যা হয়েছে।")
-
-    lines.append("\n🤖 <i>Powered by Nexus Daily News Agent</i>")
-    return "\n".join(lines)
-
-def send_telegram_message(text):
-    """Telegram Bot API ব্যবহার করে মেসেজ পাঠায়।"""
-    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
-        raise ValueError("TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID সেট করা হয়নি!")
-
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+                "required": ["title", "summary", "url"],
+            },
+        }
+    },
+    "required": ["news"],
+}
+ 
+ 
+def ask_perplexity(topic):
+    """Perplexity Agent API দিয়ে গত ২৪ ঘণ্টার শীর্ষ খবর আনে।"""
+    now = datetime.now(BD_TZ).strftime("%d %B %Y, %H:%M")
     payload = {
-        "chat_id": TELEGRAM_CHAT_ID,
-        "text": text,
-        "parse_mode": "HTML",
-        "disable_web_page_preview": True
+        "effort": "fast",
+        "input": (
+            f"এখন বাংলাদেশ সময় {now}। ওয়েবে খুঁজে গত ২৪ ঘণ্টার {topic} দাও। "
+            "গুরুত্ব অনুযায়ী ৫ থেকে ১০টি ভিন্ন ঘটনা বেছে নাও, বিভিন্ন নির্ভরযোগ্য সংবাদমাধ্যম থেকে। "
+            "শিরোনাম ও এক বাক্যের সারসংক্ষেপ বাংলায় লেখো। "
+            "url হিসেবে শুধু তোমার সার্চ ফলাফলের আসল লিংক দাও।"
+        ),
+        "tools": [{"type": "web_search", "filters": {"search_recency_filter": "day"}}],
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "news_list", "schema": SCHEMA},
+        },
     }
-    data = urllib.parse.urlencode(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, method="POST")
-
-    with urllib.request.urlopen(req, timeout=15) as response:
-        result = response.read().decode("utf-8")
-        print("Telegram API Response:", result)
-
+    req = urllib.request.Request(
+        "https://api.perplexity.ai/v1/agent",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {PERPLEXITY_API_KEY}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=120) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+ 
+    text, real_urls = "", set()
+    for block in data.get("output", []):
+        if block.get("type") == "search_results":
+            real_urls.update(r.get("url") for r in block.get("results", []))
+        elif block.get("type") == "message":
+            for part in block.get("content", []):
+                if part.get("type") == "output_text":
+                    text += part.get("text", "")
+ 
+    news = json.loads(text)["news"][:10]
+    if not news:
+        raise ValueError("Perplexity কোনো খবর দেয়নি")
+    # সার্চ ফলাফলে নেই এমন (বানানো হতে পারে) লিংক বাদ
+    for item in news:
+        if item["url"] not in real_urls:
+            item["url"] = ""
+    return news
+ 
+ 
+def fetch_rss(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        root = ET.fromstring(resp.read())
+    return [
+        {"title": i.findtext("title", "").strip(), "summary": "", "url": i.findtext("link", "").strip()}
+        for i in root.findall("./channel/item")[:10]
+    ]
+ 
+ 
+def section(heading, topic, rss_url):
+    lines = ["", f"<b>{heading}</b>"]
+    try:
+        if not PERPLEXITY_API_KEY:
+            raise ValueError("PERPLEXITY_API_KEY সেট করা নেই")
+        news = ask_perplexity(topic)
+    except Exception as e:
+        print("Perplexity error:", e)
+        lines.append("<i>Perplexity থেকে আনা যায়নি, তাই Google News দেখানো হচ্ছে।</i>")
+        try:
+            news = fetch_rss(rss_url)
+        except Exception as rss_error:
+            print("RSS error:", rss_error)
+            return lines + ["খবর লোড করা যায়নি।"]
+ 
+    for n, item in enumerate(news, 1):
+        title = html.escape(item["title"])
+        if item["url"].startswith("http"):
+            title = f'<a href="{html.escape(item["url"])}">{title}</a>'
+        lines.append(f"{n}. {title}")
+        if item["summary"]:
+            lines.append(html.escape(item["summary"]))
+    return lines
+ 
+ 
+def build_message():
+    today = datetime.now(BD_TZ).strftime("%d %B, %Y")
+    lines = [f"📰 <b>সংবাদ সংকলন ({today})</b>"]
+    lines += section("🇧🇩 দেশীয় শীর্ষ খবর", "বাংলাদেশের প্রধান জাতীয় খবর", BD_RSS)
+    lines += section("🌍 আন্তর্জাতিক শীর্ষ খবর", "বিশ্বের প্রধান আন্তর্জাতিক খবর", WORLD_RSS)
+    return "\n".join(lines)
+ 
+ 
+def split_message(text, limit=3800):
+    """টেলিগ্রামের দৈর্ঘ্যসীমার জন্য লাইন ধরে ভাগ করে।"""
+    parts, current = [], ""
+    for line in text.split("\n"):
+        if current and len(current) + len(line) + 1 > limit:
+            parts.append(current)
+            current = line
+        else:
+            current = f"{current}\n{line}" if current else line
+    return parts + [current]
+ 
+ 
+def send_telegram_message(text):
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        raise ValueError("TELEGRAM_BOT_TOKEN বা TELEGRAM_CHAT_ID সেট করা হয়নি!")
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    for part in split_message(text):
+        data = urllib.parse.urlencode({
+            "chat_id": TELEGRAM_CHAT_ID,
+            "text": part,
+            "parse_mode": "HTML",
+            "disable_web_page_preview": True,
+        }).encode("utf-8")
+        with urllib.request.urlopen(urllib.request.Request(url, data=data), timeout=15) as resp:
+            resp.read()
+ 
+ 
 if __name__ == "__main__":
-    message = build_message()
-    send_telegram_message(message)
-    print("✅ ডেইলি নিউজ সফলভাবে টেলিগ্রামে পাঠানো হয়েছে!")
+    send_telegram_message(build_message())
+    print("✅ নিউজ পাঠানো হয়েছে")
+ 
